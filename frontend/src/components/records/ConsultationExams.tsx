@@ -6,6 +6,7 @@ import { consultationsApi } from '@/api/consultations'
 import { Button } from '@/components/ui/Button'
 import { toast } from '@/components/ui/Toast'
 import { useT } from '@/lib/i18n'
+import { useRemoveAt } from '@/lib/useRemoveAt'
 import type { Consultation, ExamKind } from '@/types'
 
 const KINDS: ExamKind[] = ['lab', 'imaging', 'other']
@@ -51,10 +52,7 @@ export function ConsultationExams({
     },
     onError: (err) => toast(errorMessage(err), 'danger'),
   })
-  const remove = useMutation({
-    mutationFn: (index: number) => consultationsApi.removeExam(consultationId, index),
-    onSuccess: (c) => qc.setQueryData(['consultation', consultationId], c),
-  })
+  const remove = useRemoveAt(consultationId, consultationsApi.removeExam)
   const ordered = new Set(exams.map((e) => e.name))
 
   return (
@@ -76,7 +74,11 @@ export function ConsultationExams({
                 {e.notes ? ` · ${e.notes}` : ''}
               </p>
             </div>
-            <button onClick={() => remove.mutate(i)} className="text-tx-4 hover:text-danger">
+            <button
+              onClick={() => remove.remove(i)}
+              disabled={remove.pending}
+              className="text-tx-4 hover:text-danger disabled:opacity-40"
+            >
               <Trash2 className="h-4 w-4" />
             </button>
           </div>

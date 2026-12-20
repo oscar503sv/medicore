@@ -8,6 +8,7 @@ from dataclasses import fields
 from fastapi import APIRouter
 
 from medicore.application.common.fees import can_price
+from medicore.application.ports.clock import Clock as ClockPort
 from medicore.application.use_cases.fees import SetProcedureFee
 from medicore.application.use_cases.procedures import (
     AmendProcedure,
@@ -25,6 +26,7 @@ from medicore.application.use_cases.procedures import (
     SetProcedureTypeActive,
     SignProcedure,
     UpdateProcedureType,
+    can_read_procedure_clinical,
 )
 from medicore.domain.entities.patient import Patient
 from medicore.domain.entities.procedure import Procedure, ProcedureProgress, ProcedureType
@@ -55,6 +57,9 @@ from medicore.presentation.serializers import UserNames, ser_charge, ser_money
 router = APIRouter(prefix="/procedures", tags=["procedures"])
 
 _PROGRESS_FIELDS = [f.name for f in fields(ProcedureProgress)]
+# What a reader without clinical access gets in place of the checklist, the vitals, the note
+# and the specimen: the response keeps its shape, the content stays out.
+_REDACTED_PROGRESS = {f.name: f.default for f in fields(ProcedureProgress)}
 
 
 def _ser_type(t: ProcedureType) -> dict:
@@ -67,7 +72,9 @@ def _ser_type(t: ProcedureType) -> dict:
     }
 
 
-def _ser(p: Procedure, name: UserNames) -> dict:
+def _ser(p: Procedure, name: UserNames, clinical: bool) -> dict:
+    """``clinical`` False keeps the logistics (type, status, dates, consent paperwork,
+    charge) and leaves out the clinical content (see ``can_read_procedure_clinical``)."""
     return {
         "id": str(p.id),
         "patient_id": str(p.patient_id),
@@ -90,7 +97,8 @@ def _ser(p: Procedure, name: UserNames) -> dict:
         "consent_witness": p.consent_witness,
         "consent_at": p.consent_at,
         "consent_by_name": name(p.consent_by_id),
-        **{f: getattr(p, f) for f in _PROGRESS_FIELDS},
+        "clinical": clinical,
+        **({f: getattr(p, f) for f in _PROGRESS_FIELDS} if clinical else _REDACTED_PROGRESS),
         "started_at": p.started_at,
         "performed_at": p.performed_at,
         "performed_by_name": name(p.performed_by_id),
@@ -101,7 +109,7 @@ def _ser(p: Procedure, name: UserNames) -> dict:
         "amendments": [
             {"at": a.at, "by_name": name(a.by_id), "text": a.text, "reason": a.reason}
             for a in p.amendments
-        ],
+        ] if clinical else [],
         **ser_charge(p.charge),
         "fee_included": p.fee_included,
     }
@@ -157,9 +165,11 @@ def worklist(actor: Actor, uow: UoW, clock: Clock):
     with uow:
         wl = GetProcedureWorklist(uow, clock).execute(actor)
         name = UserNames(uow)
+        clinical = can_read_procedure_clinical(actor)
 
         def item(i) -> dict:
-            return {"patient": _ser_patient(i.patient), "procedure": _ser(i.procedure, name)}
+            return {"patient": _ser_patient(i.patient),
+                    "procedure": _ser(i.procedure, name, clinical)}
 
         return {
             "now": wl.now,
@@ -172,7 +182,7 @@ def worklist(actor: Actor, uow: UoW, clock: Clock):
                     "reason": i.appointment.reason,
                     "doctor_name": name(i.appointment.doctor_id),
                     "patient": _ser_patient(i.patient),
-                    "procedure": _ser(i.procedure, name) if i.procedure else None,
+                    "procedure": _ser(i.procedure, name, clinical) if i.procedure else None,
                 }
                 for i in wl.today
             ],
@@ -185,14 +195,17 @@ def patient_procedures(patient_id: str, actor: Actor, uow: UoW):
     with uow:
         items = GetPatientProcedures(uow).execute(actor, PatientId.parse(patient_id))
         name = UserNames(uow)
-        return [_ser(p, name) for p in items]
+        clinical = can_read_procedure_clinical(actor)
+        return [_ser(p, name, clinical) for p in items]
 
 
-def _detail(uow, actor, procedure_id: ProcedureId) -> dict:
+def _detail(uow, actor, procedure_id: ProcedureId, clock: ClockPort | None = None) -> dict:
+    """The refreshed detail. Only the GET passes ``clock``, so the read is audited; the
+    lifecycle endpoints already logged their write."""
     with uow:
-        view = GetProcedure(uow).execute(actor, procedure_id)
+        view = GetProcedure(uow, clock).execute(actor, procedure_id)
         return {
-            "procedure": _ser(view.procedure, UserNames(uow)),
+            "procedure": _ser(view.procedure, UserNames(uow), view.clinical),
             "patient": _ser_patient(view.patient),
             "technique_template": view.kind.technique_template if view.kind else None,
             "instructions_template": view.kind.instructions_template if view.kind else None,
@@ -202,8 +215,8 @@ def _detail(uow, actor, procedure_id: ProcedureId) -> dict:
 
 
 @router.get("/{procedure_id}", response_model=ProcedureDetailResponse)
-def get_procedure(procedure_id: str, actor: Actor, uow: UoW):
-    return _detail(uow, actor, ProcedureId.parse(procedure_id))
+def get_procedure(procedure_id: str, actor: Actor, uow: UoW, clock: Clock):
+    return _detail(uow, actor, ProcedureId.parse(procedure_id), clock)
 
 
 # ── lifecycle (each returns the refreshed detail) ─────────────────────────────────────────

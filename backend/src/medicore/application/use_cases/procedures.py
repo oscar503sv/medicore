@@ -12,11 +12,15 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, time, timedelta
 
-from medicore.application.common.audit import audit_entry, subject
+from medicore.application.common.audit import append_coalesced, audit_entry, subject
 from medicore.application.common.context import ActorContext
 from medicore.application.common.errors import EntityNotFound, ValidationError
 from medicore.application.common.notifications import PROCEDURE_PERFORMED, notify
-from medicore.application.common.permissions import Permission, ensure_permission
+from medicore.application.common.permissions import (
+    Permission,
+    ensure_permission,
+    has_permission,
+)
 from medicore.application.common.timezone import clinic_instant, clinic_now
 from medicore.application.ports.clock import Clock
 from medicore.application.ports.unit_of_work import UnitOfWork
@@ -430,24 +434,57 @@ class AmendProcedure:
 
 
 # ── reads ─────────────────────────────────────────────────────────────────────────────────
+def can_read_procedure_clinical(actor: ActorContext) -> bool:
+    """Whether the actor sees a procedure's clinical content (checklist, vitals, the note,
+    the specimen, amendments) and not only its logistics (type, patient, status, dates,
+    consent paperwork, charge).
+
+    Whoever performs procedures (doctors and nurses by default) or reads clinical records
+    does; ``procedures.view`` alone (reception, admin) doesn't. Support sessions never do,
+    as with records and consultations.
+    """
+    if actor.impersonated_by is not None:
+        return False
+    return (has_permission(actor, Permission.PROCEDURES_PERFORM)
+            or has_permission(actor, Permission.RECORDS_READ_CLINICAL))
+
+
 @dataclass(frozen=True, slots=True)
 class ProcedureView:
     procedure: Procedure
     patient: Patient
     kind: ProcedureType | None  # for the note templates
     allergy_conflicts: list[str]  # the anesthesia against the patient's allergies
+    clinical: bool  # the actor may see the clinical content (see can_read_procedure_clinical)
 
 
 class GetProcedure:
-    def __init__(self, uow: UnitOfWork) -> None:
+    """One procedure. With a clock, a read of its clinical content goes to the audit log
+    (coalesced, like the consultation and record views); the lifecycle endpoints that only
+    return the refreshed detail after a write pass none."""
+
+    def __init__(self, uow: UnitOfWork, clock: Clock | None = None) -> None:
         self._uow = uow
+        self._clock = clock
 
     def execute(self, actor: ActorContext, procedure_id: ProcedureId) -> ProcedureView:
         ensure_permission(actor, Permission.PROCEDURES_VIEW)
         procedure = _procedure(self._uow, procedure_id)
         patient = _patient(self._uow, procedure.patient_id)
+        clinical = can_read_procedure_clinical(actor)
+        if clinical and self._clock is not None:
+            written = append_coalesced(
+                self._uow,
+                audit_entry(
+                    actor, self._clock.now(), "procedure.viewed", "Procedure",
+                    str(procedure.id), subject=_label(patient), procedure=procedure.type_name,
+                ),
+                keys=("full",),
+            )
+            if written:
+                self._uow.commit()
         return ProcedureView(procedure, patient, self._uow.procedures.get_type(procedure.type_id),
-                             _clash(procedure, patient))
+                             _clash(procedure, patient) if clinical else [], clinical)
 
 
 class GetPatientProcedures:

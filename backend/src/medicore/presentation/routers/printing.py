@@ -62,13 +62,19 @@ def _context(c: PrintContext) -> dict:
     }
 
 
-def _procedure(p: Procedure) -> dict:
+def _procedure(p: Procedure, clinical: bool) -> dict:
+    """Without clinical access (the consent sheet printed at the front desk) the note and
+    the specimen stay out."""
     return {
         "type_name": p.type_name, "status": str(p.status), "indication": p.indication,
         "requires_consent": p.requires_consent, "takes_specimen": p.takes_specimen,
-        "anesthesia": p.anesthesia, "technique": p.technique, "findings": p.findings,
-        "complications": p.complications, "instructions": p.instructions,
-        "specimen_sent": p.specimen_sent, "specimen_description": p.specimen_description,
+        "anesthesia": p.anesthesia if clinical else None,
+        "technique": p.technique if clinical else None,
+        "findings": p.findings if clinical else None,
+        "complications": p.complications if clinical else None,
+        "instructions": p.instructions if clinical else None,
+        "specimen_sent": p.specimen_sent if clinical else False,
+        "specimen_description": p.specimen_description if clinical else None,
         "performed_at": p.performed_at, "follow_up_on": p.follow_up_on,
         "follow_up_days": p.follow_up_days,
     }
@@ -125,7 +131,7 @@ def print_procedure(
     doc = PrintProcedureDocument(uow, clock).execute(
         actor, ProcedureId.parse(procedure_id), document
     )
-    return {"context": _context(doc.context), "procedure": _procedure(doc.procedure)}
+    return {"context": _context(doc.context), "procedure": _procedure(doc.procedure, doc.clinical)}
 
 
 @router.get("/vaccination-card/{patient_id}", response_model=PrintContextSchema)

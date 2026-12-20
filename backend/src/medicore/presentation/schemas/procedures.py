@@ -79,6 +79,9 @@ class ProcedureResponse(BaseModel):
     consent_witness: str | None
     consent_at: datetime | None
     consent_by_name: str | None
+    # False: the reader lacks clinical access, so the checklist, vitals, note, specimen and
+    # amendments below come empty (None, False, []).
+    clinical: bool
     bp_before: str | None
     hr_before: int | None
     spo2_before: int | None

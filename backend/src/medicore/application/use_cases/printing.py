@@ -24,6 +24,7 @@ from medicore.application.common.record_integrity import integrity_failure, upto
 from medicore.application.common.timezone import clinic_now
 from medicore.application.ports.clock import Clock
 from medicore.application.ports.unit_of_work import UnitOfWork
+from medicore.application.use_cases.procedures import can_read_procedure_clinical
 from medicore.domain.entities.appointment import Appointment
 from medicore.domain.entities.audit_log import AuditLog
 from medicore.domain.entities.medical_certificate import MedicalCertificate
@@ -33,6 +34,7 @@ from medicore.domain.entities.procedure import Procedure
 from medicore.domain.entities.tenant import Location, Tenant
 from medicore.domain.enums import NoteRole, PaperSize, PrescriptionStatus, Role, SealStatus
 from medicore.domain.services.record_seal import verify_chain
+from medicore.domain.shared.errors import PermissionDenied
 from medicore.domain.shared.identifiers import (
     AppointmentId,
     CertificateId,
@@ -111,6 +113,7 @@ class CertificatePrint:
 class ProcedurePrint:
     context: PrintContext
     procedure: Procedure
+    clinical: bool  # the reader may see the clinical content (consent sheet otherwise)
 
 
 @dataclass(frozen=True, slots=True)
@@ -321,6 +324,14 @@ class PrintProcedureDocument(_Printer):
         self, actor: ActorContext, procedure_id: ProcedureId, document: ProcedureDocument
     ) -> ProcedurePrint:
         ensure_permission(actor, Permission.PROCEDURES_VIEW)
+        # The consent form is paperwork; the care instructions and the pathology request
+        # carry the note and the specimen, so they need clinical access.
+        clinical = can_read_procedure_clinical(actor)
+        if document != "consent" and not clinical:
+            raise PermissionDenied(
+                "this document carries the procedure's clinical content",
+                code="procedure.clinical_forbidden",
+            )
         procedure = self._uow.procedures.get(procedure_id)
         if procedure is None:
             raise EntityNotFound("Procedure", procedure_id)
@@ -342,7 +353,7 @@ class PrintProcedureDocument(_Printer):
         )
         self._audit(actor, document, "Procedure", str(procedure.id), procedure.type_name,
                     patient)
-        return ProcedurePrint(context=context, procedure=procedure)
+        return ProcedurePrint(context=context, procedure=procedure, clinical=clinical)
 
 
 class PrintVaccinationCard(_Printer):

@@ -9,6 +9,7 @@ import { Input, Select } from '@/components/ui/Input'
 import { toast } from '@/components/ui/Toast'
 import { planLabel } from '@/lib/applications'
 import { useT } from '@/lib/i18n'
+import { useRemoveAt } from '@/lib/useRemoveAt'
 import type { Consultation } from '@/types'
 
 const EMPTY = {
@@ -55,11 +56,7 @@ export function ConsultationApplications({
     },
     onError: (err) => toast(errorMessage(err), 'danger'),
   })
-  const remove = useMutation({
-    mutationFn: (index: number) => consultationsApi.removeApplication(consultationId, index),
-    onSuccess: (c) => qc.setQueryData(['consultation', consultationId], c),
-    onError: (err) => toast(errorMessage(err), 'danger'),
-  })
+  const remove = useRemoveAt(consultationId, consultationsApi.removeApplication)
 
   const drafts = consultation.draft_applications
 
@@ -93,8 +90,9 @@ export function ConsultationApplications({
             </div>
             <button
               type="button"
-              onClick={() => remove.mutate(i)}
-              className="text-tx-4 hover:text-danger"
+              onClick={() => remove.remove(i)}
+              disabled={remove.pending}
+              className="text-tx-4 hover:text-danger disabled:opacity-40"
               aria-label={t('apl.remove')}
             >
               <Trash2 className="h-4 w-4" />

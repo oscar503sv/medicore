@@ -291,6 +291,17 @@ class TestOtherDocuments:
         with pytest.raises(ValidationError):
             printer.execute(seed.doctor_actor, suture.id, "pathology")
 
+    def test_front_desk_prints_the_consent_but_not_the_clinical_documents(self, seed):
+        biopsy = _create(seed, seed.doctor_actor, "Biopsia de piel", indication="Lesión")
+        printer = PrintProcedureDocument(_uow(seed), FixedClock(NOW))
+        sheet = printer.execute(seed.receptionist_actor, biopsy.id, "consent")
+        assert sheet.clinical is False
+        assert printer.execute(seed.doctor_actor, biopsy.id, "consent").clinical is True
+        for document in ("pathology", "instructions"):
+            with pytest.raises(PermissionDenied) as e:
+                printer.execute(seed.receptionist_actor, biopsy.id, document)
+            assert e.value.code == "procedure.clinical_forbidden"
+
     def test_vaccination_card_header(self, seed):
         ctx = PrintVaccinationCard(_uow(seed), FixedClock(NOW)).execute(
             seed.actor(seed.nurse), seed.patient.id)
