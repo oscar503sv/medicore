@@ -117,6 +117,8 @@ export const prcEs: Record<string, string> = {
   'prc.doctor_only_view':
     'Solo un médico puede realizar este procedimiento; lo ves en modo lectura.',
   'prc.signed_by': 'Firmado por {name} · {when}',
+  'prc.no_clinical_access':
+    'La nota, los signos vitales y la muestra solo los ven quienes realizan procedimientos o leen expedientes clínicos.',
   'prc.cancelled_by': 'Cancelado por {name}: {reason}',
   'prc.follow_up': 'Control sugerido',
   'prc.follow_up_on': 'Control sugerido para el {date}',
@@ -279,6 +281,8 @@ export const prcEn: Record<string, string> = {
   'prc.cancel_ok': 'Procedure cancelled',
   'prc.doctor_only_view': 'Only a doctor can perform this procedure; you see it read-only.',
   'prc.signed_by': 'Signed by {name} · {when}',
+  'prc.no_clinical_access':
+    'The note, vitals and specimen are only shown to staff who perform procedures or read clinical records.',
   'prc.cancelled_by': 'Cancelled by {name}: {reason}',
   'prc.follow_up': 'Suggested follow-up',
   'prc.follow_up_on': 'Suggested follow-up on {date}',

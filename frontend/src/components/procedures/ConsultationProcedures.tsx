@@ -11,6 +11,7 @@ import { Input, Select } from '@/components/ui/Input'
 import { toast } from '@/components/ui/Toast'
 import { fmtFee, useCanPrice } from '@/lib/fees'
 import { useT } from '@/lib/i18n'
+import { useRemoveAt } from '@/lib/useRemoveAt'
 import type { Consultation } from '@/types'
 
 /**
@@ -51,11 +52,7 @@ export function ConsultationProcedures({
     },
     onError: (err) => toast(errorMessage(err), 'danger'),
   })
-  const remove = useMutation({
-    mutationFn: (index: number) => consultationsApi.removeProcedure(consultationId, index),
-    onSuccess: (c) => qc.setQueryData(['consultation', consultationId], c),
-    onError: (err) => toast(errorMessage(err), 'danger'),
-  })
+  const remove = useRemoveAt(consultationId, consultationsApi.removeProcedure)
 
   const drafts = consultation.draft_procedures
   const types = (catalog ?? []).filter((k) => k.active)
@@ -93,8 +90,9 @@ export function ConsultationProcedures({
             )}
             <button
               type="button"
-              onClick={() => remove.mutate(i)}
-              className="text-tx-4 hover:text-danger"
+              onClick={() => remove.remove(i)}
+              disabled={remove.pending}
+              className="text-tx-4 hover:text-danger disabled:opacity-40"
               aria-label={t('prc.remove')}
             >
               <Trash2 className="h-4 w-4" />

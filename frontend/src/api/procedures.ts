@@ -95,6 +95,8 @@ export interface Procedure extends ProcedureProgress {
   consent_witness: string | null
   consent_at: string | null
   consent_by_name: string | null
+  /** False: no clinical access; the checklist, vitals, note, specimen and amendments come empty. */
+  clinical: boolean
   started_at: string | null
   performed_at: string | null
   performed_by_name: string | null

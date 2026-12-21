@@ -77,6 +77,38 @@ def test_nurse_scope_and_reception_read_only(seed, client, auth_headers, recepti
     assert create("Lavado de oído", receptionist_headers).status_code == 403
 
 
+def test_reception_sees_the_logistics_not_the_note(seed, client, auth_headers,
+                                                     receptionist_headers):
+    types = _catalog(client, auth_headers)
+    resp = client.post("/api/v1/procedures", json={
+        "patient_id": str(seed.patient.id), "type_id": types["Biopsia de piel"]["id"],
+        "indication": "Lesión en espalda"}, headers=auth_headers)
+    pid = resp.json()["procedure"]["id"]
+    client.put(f"/api/v1/procedures/{pid}", json={
+        "allergies_reviewed": True, "findings": "Lesión pigmentada de 6 mm",
+        "specimen_sent": True, "specimen_description": "Fragmento de piel"},
+        headers=auth_headers)
+
+    doctor_view = client.get(f"/api/v1/procedures/{pid}", headers=auth_headers).json()
+    assert doctor_view["procedure"]["clinical"] is True
+    assert doctor_view["procedure"]["findings"] == "Lesión pigmentada de 6 mm"
+
+    reception = client.get(f"/api/v1/procedures/{pid}", headers=receptionist_headers).json()
+    p = reception["procedure"]
+    assert p["clinical"] is False and p["status"] == doctor_view["procedure"]["status"]
+    assert p["findings"] is None and p["specimen_description"] is None
+    assert p["specimen_sent"] is False and p["amendments"] == []
+    listed = client.get(f"/api/v1/procedures/patients/{seed.patient.id}",
+                        headers=receptionist_headers).json()
+    assert [x["findings"] for x in listed] == [None]
+    wl = client.get("/api/v1/procedures/worklist", headers=receptionist_headers).json()
+    assert all(i["procedure"]["findings"] is None for i in wl["pending"])
+
+    resp = client.get(f"/api/v1/print/procedures/{pid}?document=pathology",
+                      headers=receptionist_headers)
+    assert resp.status_code == 403 and resp.json()["code"] == "procedure.clinical_forbidden"
+
+
 def test_catalog_admin_only(seed, client, auth_headers, admin_headers):
     body = {"name": "Taponamiento nasal", "performer": "doctor", "follow_up_days": 2}
     assert client.post("/api/v1/procedures/catalog", json=body,

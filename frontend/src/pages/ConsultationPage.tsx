@@ -23,6 +23,7 @@ import { unitLabel } from '@/components/patients/vitalsData'
 import { fmtTime } from '@/lib/format'
 import { useT } from '@/lib/i18n'
 import { sectionTitle } from '@/lib/notes'
+import { useRemoveAt } from '@/lib/useRemoveAt'
 import { useAuthStore } from '@/stores/auth'
 import type { ClinicalNote, Consultation, MedicalRecord, Vitals } from '@/types'
 
@@ -774,10 +775,7 @@ function PrescriptionsSection({
     },
     onError: (err) => toast(errorMessage(err), 'danger'),
   })
-  const remove = useMutation({
-    mutationFn: (index: number) => consultationsApi.removePrescription(consultationId, index),
-    onSuccess: (c) => qc.setQueryData(['consultation', consultationId], c),
-  })
+  const remove = useRemoveAt(consultationId, consultationsApi.removePrescription)
 
   const inputCls =
     'h-9 w-full rounded-lg border border-line bg-bg px-2 text-sm focus:border-accent focus:outline-none'
@@ -802,7 +800,11 @@ function PrescriptionsSection({
                 {rx.duration_days ? ` · ${rx.duration_days} ${t('consult.rx_days').toLowerCase()}` : ''}
               </p>
             </div>
-            <button onClick={() => remove.mutate(i)} className="text-tx-4 hover:text-danger">
+            <button
+              onClick={() => remove.remove(i)}
+              disabled={remove.pending}
+              className="text-tx-4 hover:text-danger disabled:opacity-40"
+            >
               <Trash2 className="h-4 w-4" />
             </button>
           </div>

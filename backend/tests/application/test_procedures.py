@@ -3,6 +3,7 @@ note, sign, amend, cancel), procedure appointments, consultation orders and the 
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime, timedelta
 
 import pytest
@@ -128,8 +129,8 @@ def test_full_lifecycle_with_consent_sign_and_amendment():
     uow = _uow(seed)
     SaveProcedureProgress(uow, FixedClock()).execute(
         doc, p.id, _progress(anesthesia="Lidocaína 2 %", bp_before="120/80"))
-    view = GetProcedure(_uow(seed)).execute(seed.receptionist_actor, p.id)
-    assert view.allergy_conflicts == ["Lidocaína"]
+    view = GetProcedure(_uow(seed)).execute(doc, p.id)
+    assert view.clinical and view.allergy_conflicts == ["Lidocaína"]
     assert view.kind.technique_template  # the catalog's template for the note
     with pytest.raises(Exception) as exc:
         SignProcedure(_uow(seed), FixedClock()).execute(doc, p.id)
@@ -300,3 +301,33 @@ def test_registering_a_procedure_on_an_appointment_locks_the_appointment():
     _create(seed, seed.doctor_actor, "Retiro de puntos", appointment_id=appt.id)
 
     assert _lock_log(seed) == [("appointment", appt.id.value)]
+
+
+def test_clinical_content_is_for_who_performs_or_reads_clinical_records():
+    seed = seed_clinic()
+    doc = seed.doctor_actor
+    seed.patient.allergies = ["Lidocaína"]
+    p = _create(seed, doc)
+    SaveProcedureProgress(_uow(seed), FixedClock()).execute(
+        doc, p.id, _progress(anesthesia="Lidocaína 2 %", findings="Herida limpia"))
+
+    # Reception and admin see the logistics only, and their reads leave no clinical trail.
+    for actor in (seed.receptionist_actor, seed.actor(seed.admin)):
+        view = GetProcedure(_uow(seed), FixedClock()).execute(actor, p.id)
+        assert view.clinical is False and view.allergy_conflicts == []
+    # A support session never reaches clinical content, whoever it acts as.
+    support = replace(doc, impersonated_by=seed.platform_admin.id)
+    assert GetProcedure(_uow(seed), FixedClock()).execute(support, p.id).clinical is False
+    assert "procedure.viewed" not in {e.action for e in seed.factory.store.audit.values()}
+
+    # Doctors and nurses do, and the read is audited once per window.
+    for actor in (doc, seed.actor(seed.nurse)):
+        view = GetProcedure(_uow(seed), FixedClock()).execute(actor, p.id)
+        assert view.clinical is True
+        GetProcedure(_uow(seed), FixedClock()).execute(actor, p.id)
+    viewed = [e for e in seed.factory.store.audit.values() if e.action == "procedure.viewed"]
+    assert len(viewed) == 2 and {e.entity_id for e in viewed} == {str(p.id)}
+    # Without a clock (the refreshed detail after a write) nothing is logged.
+    GetProcedure(_uow(seed)).execute(doc, p.id)
+    assert len([e for e in seed.factory.store.audit.values()
+                if e.action == "procedure.viewed"]) == 2

@@ -266,12 +266,14 @@ export function ProcedureDetailPage() {
                 {t('pr.btn.instructions')}
               </Button>
             )}
-            {p.status !== 'cancelled' && (p.takes_specimen || p.specimen_sent) && (
-              <Button variant="outline" size="sm" onClick={() => openPrint(`pathology/${p.id}`)}>
-                <Printer className="h-4 w-4" />
-                {t('pr.btn.pathology')}
-              </Button>
-            )}
+            {p.clinical &&
+              p.status !== 'cancelled' &&
+              (p.takes_specimen || p.specimen_sent) && (
+                <Button variant="outline" size="sm" onClick={() => openPrint(`pathology/${p.id}`)}>
+                  <Printer className="h-4 w-4" />
+                  {t('pr.btn.pathology')}
+                </Button>
+              )}
             {editable && (
               <Button variant="outline" size="sm" onClick={() => setCancelling(true)}>
                 <XCircle className="h-4 w-4" />
@@ -309,8 +311,10 @@ export function ProcedureDetailPage() {
 
       {editable ? (
         <EditView data={data} form={form} set={set} />
-      ) : (
+      ) : p.clinical ? (
         <ReadView p={p} allergies={patient.allergies} />
+      ) : (
+        <Card className="p-5 text-[13px] text-tx-2">{t('prc.no_clinical_access')}</Card>
       )}
 
       {editable && (
