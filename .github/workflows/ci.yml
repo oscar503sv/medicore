@@ -1,0 +1,107 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: backend
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: backend
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+
+    env:
+      ENVIRONMENT: development
+      PGHOST: localhost
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      # Pruebas SQL (TEST_DATABASE_URL) y la del seed demo (DEMO_TEST_DATABASE_URL), cada una
+      # en su base desechable. Las dos conectan como superusuario, como pide backend/README.md.
+      DATABASE_URL: postgresql+psycopg://postgres:postgres@localhost:5432/medicore_test
+      TEST_DATABASE_URL: postgresql+psycopg://postgres:postgres@localhost:5432/medicore_test
+      DEMO_TEST_DATABASE_URL: postgresql+psycopg://postgres:postgres@localhost:5432/medicore_demo
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/pyproject.toml
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+
+      - name: Ruff
+        run: ruff check src tests
+
+      - name: Prepare databases (roles + migrations)
+        run: |
+          for db in medicore_test medicore_demo; do
+            psql -v ON_ERROR_STOP=1 -d postgres -c "CREATE DATABASE $db"
+            # Roles and pg_trgm first, then migrate, then once more so the per-table
+            # hardening and the ownership hand-over apply (see backend/README.md).
+            psql -v ON_ERROR_STOP=1 -d "$db" -f scripts/db_roles.sql
+            DATABASE_URL="postgresql+psycopg://postgres:postgres@localhost:5432/$db" alembic upgrade head
+            psql -v ON_ERROR_STOP=1 -d "$db" -f scripts/db_roles.sql
+          done
+
+      - name: Pytest
+        run: pytest
+
+  frontend:
+    name: frontend
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: ESLint
+        run: npm run lint
+
+      - name: Type-check and build
+        run: npm run build
