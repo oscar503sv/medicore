@@ -13,9 +13,21 @@ from medicore.domain.shared.identifiers import PatientId, TenantId
 from medicore.domain.shared.text import fold
 from medicore.domain.value_objects.contact_info import ContactInfo
 from medicore.infrastructure.persistence.mappers.entities import to_patient
-from medicore.infrastructure.persistence.models.patient import PatientModel, patient_search_sql
+from medicore.infrastructure.persistence.models.patient import (
+    PatientModel,
+    folded_sql,
+    patient_search_sql,
+)
 
 _SEARCH_SQL = patient_search_sql("patients.")
+# Folded names first, so the order doesn't depend on the database collation; the raw
+# columns break ties between names that fold alike.
+_NAME_ORDER = (
+    literal_column(folded_sql("patients.last_name"), String),
+    literal_column(folded_sql("patients.first_name"), String),
+    PatientModel.last_name,
+    PatientModel.first_name,
+)
 
 
 def _contact_to_json(c: ContactInfo) -> dict:
@@ -52,7 +64,7 @@ class SqlPatientRepository:
     def list(
         self, filter: PatientFilter | None = None, paging: Paging | None = None
     ) -> Page[Patient]:
-        q = self._filtered(filter).order_by(PatientModel.last_name, PatientModel.first_name)
+        q = self._filtered(filter).order_by(*_NAME_ORDER)
         total = q.count()
         pg = paging or Paging()
         rows = q.offset(pg.offset).limit(pg.limit).all()
@@ -81,7 +93,7 @@ class SqlPatientRepository:
         q = self._filtered(filter)
         if conditions:
             q = q.filter(and_(*conditions))
-        q = q.order_by(PatientModel.last_name, PatientModel.first_name)
+        q = q.order_by(*_NAME_ORDER)
         total = q.count()
         pg = paging or Paging()
         rows = q.offset(pg.offset).limit(pg.limit).all()

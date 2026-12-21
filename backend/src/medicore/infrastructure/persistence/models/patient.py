@@ -31,6 +31,16 @@ def patient_search_sql(table: str = "") -> dict[str, str]:
     }
 
 
+def folded_sql(column: str) -> str:
+    """``column`` accent- and case-folded as literal SQL (SQL twin of domain.shared.text.fold).
+
+    Sorting on it puts "Álvarez" next to "Alvarez" whatever the database collation is: a C or
+    musl collation (the postgres:*-alpine images) orders raw text by code point, which would
+    put every accented initial after "Z".
+    """
+    return f"translate(lower({column}), '{ACCENTED}', '{PLAIN}')"
+
+
 def _trgm_index(key: str) -> Index:
     expr = patient_search_sql()[key]
     return Index(

@@ -569,7 +569,9 @@ class InMemoryPatientRepository(_Scoped):
             ]
         if filter and filter.tags:
             patients = [p for p in patients if set(filter.tags).issubset(p.tags)]
-        patients.sort(key=lambda p: (p.last_name, p.first_name))
+        patients.sort(
+            key=lambda p: (fold(p.last_name), fold(p.first_name), p.last_name, p.first_name)
+        )
         return _paginate(patients, paging)
 
     def search(

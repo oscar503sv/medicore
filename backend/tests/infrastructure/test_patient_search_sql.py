@@ -115,7 +115,10 @@ def test_search_query_can_use_the_trigram_indexes(session):
     exactly; a drift (e.g. constants sent as bound parameters) silently means full scans.
     Checked in two deterministic steps instead of on a plan, which depends on data volume:
     the repository's SQL embeds the shared expressions verbatim, and each of them is
-    servable by its index."""
+    servable by its index: Postgres parses it into the very expression the index stores,
+    and the index's operator class answers LIKE. (Asking the planner directly is not
+    deterministic: on an empty, never-analyzed table it prefers a full btree scan even with
+    seqscans off.)"""
     tenant = build_tenant(slug=f"test-ptrgm-{AppointmentId.new().value.hex[:8]}")
     uow = SqlAlchemyUnitOfWork(session, tenant.id)
     uow.tenants.save(tenant)
@@ -139,10 +142,21 @@ def test_search_query_can_use_the_trigram_indexes(session):
     for expr in exprs.values():
         assert expr in statements[-1]
 
-    session.execute(text("SET LOCAL enable_seqscan = off"))
-    for key, expr in exprs.items():
+    for key, expr in patient_search_sql().items():
+        index = f"ix_patients_search_{key}_trgm"
+        indexed, serves_like = session.execute(
+            text(
+                "SELECT pg_get_indexdef(i.indexrelid, 1, false),"
+                "       EXISTS (SELECT 1 FROM pg_amop a WHERE a.amopfamily = opc.opcfamily"
+                "               AND a.amopopr = '~~(text,text)'::regoperator)"
+                "  FROM pg_index i JOIN pg_opclass opc ON opc.oid = i.indclass[0]"
+                " WHERE i.indexrelid = CAST(:index AS regclass)"
+            ),
+            {"index": index},
+        ).one()
+        assert serves_like, f"{index} cannot answer LIKE"
         plan = "\n".join(
             session.execute(text(f"EXPLAIN SELECT 1 FROM patients WHERE {expr} LIKE '%abc%'"))
             .scalars()
         )
-        assert f"ix_patients_search_{key}_trgm" in plan, plan
+        assert f"({indexed} ~~ '%abc%'::text)" in plan, (indexed, plan)
